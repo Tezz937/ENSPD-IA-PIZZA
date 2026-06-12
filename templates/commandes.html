@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Commandes — ENSPD IA PIZZA</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <style>
+        .commandes-container {
+            max-width: 900px;
+            margin: 30px auto;
+            padding: 0 20px;
+        }
+        .commandes-container h2 {
+            color: var(--rouge);
+            margin-bottom: 20px;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            background: var(--blanc);
+            border-radius: var(--radius);
+            overflow: hidden;
+            box-shadow: var(--ombre);
+        }
+        thead tr {
+            background: var(--rouge);
+            color: white;
+        }
+        th, td {
+            padding: 12px 14px;
+            text-align: left;
+            font-size: 0.88rem;
+            border-bottom: 1px solid #f0f0f0;
+        }
+        tr:nth-child(even) { background: #fdf0ef; }
+        tr:hover { background: #fce8e6; }
+        .btn-retour {
+            display: inline-block;
+            margin-bottom: 20px;
+            background: var(--rouge);
+            color: white;
+            padding: 10px 20px;
+            border-radius: 8px;
+            text-decoration: none;
+            font-size: 0.9rem;
+        }
+        .btn-retour:hover { background: var(--rouge-fonce); }
+        .vide { text-align: center; padding: 40px; color: var(--gris-texte); }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>ENSPD IA PIZZA</h1>
+        <p class="tagline">Historique des commandes</p>
+    </header>
+
+    <div class="commandes-container">
+        <a href="/" class="btn-retour">Retour a l'accueil</a>
+        <h2>Toutes les commandes</h2>
+
+        <table id="tableCommandes">
+            <thead>
+                <tr>
+                    <th>N°</th>
+                    <th>Date</th>
+                    <th>Heure</th>
+                    <th>Client</th>
+                    <th>Pizza</th>
+                    <th>Taille</th>
+                    <th>Qte</th>
+                    <th>Extras</th>
+                    <th>Prix (FCFA)</th>
+                </tr>
+            </thead>
+            <tbody id="corpsTable">
+                <tr><td colspan="9" class="vide">Chargement...</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <footer>
+        <p>ENSPD IA PIZZA &mdash; Projet Academique IA &mdash; 2025</p>
+    </footer>
+
+    <script>
+        // Charge les commandes depuis l'API Flask au chargement de la page
+        fetch("/api/commandes")
+            .then(r => r.json())
+            .then(commandes => {
+                const corps = document.getElementById("corpsTable");
+
+                if (!commandes.length) {
+                    corps.innerHTML = '<tr><td colspan="9" class="vide">Aucune commande enregistree.</td></tr>';
+                    return;
+                }
+
+                corps.innerHTML = commandes.map(c => `
+                    <tr>
+                        <td>${c["N°"] ?? "—"}</td>
+                        <td>${c["Date"] ?? "—"}</td>
+                        <td>${c["Heure"] ?? "—"}</td>
+                        <td>${c["Client"] ?? "—"}</td>
+                        <td>${c["Pizza"] ?? "—"}</td>
+                        <td>${c["Taille"] ?? "—"}</td>
+                        <td>${c["Quantité"] ?? "—"}</td>
+                        <td>${c["Extras"] ?? "—"}</td>
+                        <td>${c["Prix Total (FCFA)"] ?? "—"}</td>
+                    </tr>
+                `).join("");
+            })
+            .catch(() => {
+                document.getElementById("corpsTable").innerHTML =
+                    '<tr><td colspan="9" class="vide">Erreur de chargement.</td></tr>';
+            });
+    </script>
+</body>
+</html>

@@ -1,114 +1,100 @@
 import os
-import glob
 import json
-import requests
-import pandas as pd
-from zipfile import ZipFile
-from difflib import SequenceMatcher
-from nltk.corpus import stopwords
-import nltk
-# import yake
+from groq import Groq
+from dotenv import load_dotenv
+from excel_handler import sauvegarder_commande, lire_commandes, initialiser_excel
+from nlp_engine import generer_reponse as nlp_fallback
 
-try:
-    nltk.data.find("corpora/stopwords")
-except LookupError:
-    nltk.download("stopwords")
+# Charge les variables depuis .env
+load_dotenv()
 
+client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
 
-def clean_text(text):
-    stop_words = stopwords.words("english")
-    stop_words.extend(["gimme", "lemme", "cause", "cuz", "imma", "gonna", "wanna", "please", "the", "and",
-                       "gotta", "hafta", "woulda", "coulda", "shoulda", "howdy", "day", "can", "could",
-                       "my", "mine", "I" "hey", "yoo", "deliver", "delivery", "delivered", "piece", "want",
-                       "send", "sent", "order", "pizza", "piz", "pizze", "address", "addrez", "to", "too"])
-    clean_texts = " ".join([word.replace("X", "").replace("/", "") for word in text.split() if word.lower() not in stop_words])
-    return clean_texts
+MENU_CONTEXT = """
+Restaurant ENSPD IA PIZZA — Menu :
+Pizzas : Margherita (3500), Pepperoni (4500), Quatre Fromages (5000),
+         Vegetarienne (4000), Poulet BBQ (5500) — prix en FCFA pour taille Moyenne
+Tailles : Petite (x1.0), Moyenne (x1.3), Grande (x1.6) du prix de base
+Extras : fromage +500, champignons +400, olives +300, jambon +600, piment +200
+Boissons : Coca, Fanta, Eau, Jus d'orange — 500 FCFA chacune
+"""
 
+def analyser_commande(texte_client: str) -> dict:
+    """
+    Envoie le texte du client a Groq.
+    Retourne un dict structure avec la commande comprise.
+    En cas d'echec du LLM, bascule sur le moteur NLP local.
+    """
+    prompt_systeme = f"""Tu es l'assistant vocal du restaurant ENSPD IA PIZZA.
+Analyse le message du client et reponds UNIQUEMENT en JSON valide, sans texte autour.
 
-def get_keywords(text):
-    pizza_size = ["Giant", "Large", "Medium"]
-    pizza_topping = ["Pepperoni", "Bacon", "Chicken", "Anchovies", "Mushroom", "Onion", "Black olive", "Green pepper"]
-    order_size, order_topping = [], []
-    check_size = True
+{MENU_CONTEXT}
 
-    for word in text.split():
-        if check_size:
-            for size in pizza_size:
-                if SequenceMatcher(None, word, size).ratio() > 0.6:
-                    order_size.append(size)
-                    check_size = False
-        for topping in pizza_topping:
-            if SequenceMatcher(None, word, topping).ratio() > 0.6:
-                order_topping.append(topping)
-                pizza_topping.remove(topping)
+Format de reponse obligatoire :
+{{
+  "pizza": "nom exact ou null",
+  "taille": "Petite ou Moyenne ou Grande ou null",
+  "quantite": 1,
+  "extras": [],
+  "boissons": [],
+  "adresse": "adresse ou null",
+  "prix_total": 0,
+  "compris": true,
+  "message_client": "reponse naturelle et chaleureuse en francais"
+}}
 
-    # extractor = yake.KeywordExtractor(lan="en", n=3, dedupLim=0.9, top=10, features=None)
-    # keywords = extractor.extract_keywords(text)
-    return order_size, order_topping
+Calcule prix_total en appliquant le multiplicateur de taille sur le prix de base,
+puis ajoute les extras et boissons. Si la commande est incomplete,
+mets compris a false et demande la precision manquante dans message_client."""
 
+    try:
+        reponse = client.chat.completions.create(
+            model="llama3-8b-8192",
+            messages=[
+                {"role": "system", "content": prompt_systeme},
+                {"role": "user", "content": texte_client}
+            ],
+            temperature=0.3,
+        )
+        texte_json = reponse.choices[0].message.content.strip()
+        texte_json = texte_json.replace("```json", "").replace("```", "").strip()
+        return json.loads(texte_json)
 
-def play_local_wav_file(file_name):
-    with open(str("./" + file_name), "rb") as wav:
-        data = wav.read(1024)
-        while data:
-            yield data
-            data = wav.read(1024)
-
-
-def read_zip_file(zip_name):
-    files = str(os.getcwd() + "/" + zip_name + ".zip")
-    with ZipFile(files, "r") as zip_object:
-        zip_object.extractall()
-
-    path = str(os.getcwd() + "/" + zip_name + "/*.wav")
-    folder = glob.glob(path)
-    return sorted(folder, reverse=False)
-
-
-def save_audio(file, file_name):
-    with open(file_name, "wb") as audio:
-        file.save(audio)
-        print("file uploaded successfully")
-
-        
-def speech_to_text(file_name):
-    # speech url
-    speech_to_text_url = "https://sn-watson-stt.labs.skills.network/speech-to-text/api/v1/recognize"
-    # set up the headers for audio format
-    headers = {"Content-Type": "audio/wav"}
-    # set up parameters
-    params = {"model": "en-US_Multimedia", "smart_formatting": "true", "background_audio_suppression": "0.6"}
-    # method to get the Voice data from the text service
-    result = requests.post(speech_to_text_url, headers=headers, params=params, data=open(file_name, 'rb'))
-
-    # get transcript from json result
-    output = ""
-    json_obj = json.loads(result.text)
-    results_data = json_obj["results"]
-    for r in results_data:
-        for transcript in r["alternatives"]:
-            output = output + " " + transcript["transcript"]
-    return output
+    except Exception as e:
+        # Fallback sur le moteur NLP local si Groq echoue
+        print(f"Groq indisponible ({e}), bascule sur NLP local")
+        resultat_nlp = nlp_fallback(texte_client)
+        commande = resultat_nlp.get("commande") or {}
+        return {
+            "pizza": commande.get("pizza"),
+            "taille": commande.get("taille", "Moyenne"),
+            "quantite": commande.get("quantite", 1),
+            "extras": commande.get("extras", []),
+            "boissons": [],
+            "adresse": None,
+            "prix_total": commande.get("prix_total", 0),
+            "compris": resultat_nlp["type"] == "commande",
+            "message_client": resultat_nlp["message"]
+        }
 
 
-def text_to_speech(texts, name, language):
-    # remove the existing files in the folder
-    bash_command = str("find . -path \*/" + name + " -delete")
-    os.system(bash_command)
-    
-    # text url
-    text_to_speech_url = "https://sn-watson-tts.labs.skills.network/text-to-speech/api/v1/synthesize?output=output_text.wav"
-    # set up the headers for post request to service
-    headers = {"Content-Type": "application/json", "Accept": "audio/wav"}
-    # set up parameters
-    params = {"rate_percentage": -3, "pitch_percentagequery": 0, "voice":language}
-    # create a data in JSON format to send as a parameter to the service
-    words = json.dumps({"text": texts})
-    # method to get the Voice data from the text service
-    request = requests.post(text_to_speech_url, headers=headers, params=params, data=words)
-    print(request.status_code)
-    if request.status_code != 200:
-        print("TTS Service status:", request.text)
-        print("Creating file ---", name)
-    with open(name, mode="bx") as f:
-        f.write(request.content)
+def enregistrer_commande(commande: dict, nom_client: str = "Client") -> int:
+    """
+    Adapte le format recu du LLM vers celui attendu par excel_handler,
+    puis sauvegarde. Retourne le numero de commande.
+    """
+    commande_formatee = {
+        "pizza": commande.get("pizza", "Inconnue"),
+        "taille": commande.get("taille", "Moyenne"),
+        "quantite": commande.get("quantite", 1),
+        "extras": commande.get("extras", []),
+        "boissons": commande.get("boissons", []),
+        "prix_total": commande.get("prix_total", 0),
+        "adresse": commande.get("adresse", "Non renseignee"),
+    }
+    return sauvegarder_commande(nom_client, commande_formatee)
+
+
+def obtenir_commandes() -> list:
+    """Retourne toutes les commandes depuis Excel."""
+    return lire_commandes()
